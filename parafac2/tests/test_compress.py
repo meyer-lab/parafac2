@@ -256,3 +256,26 @@ def test_compressed_fix_B_identity_monotonic():
     assert len(errors) > 1
     for i in range(1, len(errors)):
         assert errors[i] - errors[i - 1] <= 1e-9, f"error rose at sweep {i}"
+
+
+def test_compressed_fit_runs_with_blas_capped(monkeypatch):
+    """The compressed ALS loop runs under the small-matrix BLAS thread cap."""
+    from threadpoolctl import threadpool_info, threadpool_limits
+
+    from parafac2.backend import SMALL_BLAS_THREADS_ENV_VAR
+
+    monkeypatch.setenv(SMALL_BLAS_THREADS_ENV_VAR, "1")
+    rng = np.random.default_rng(0)
+    X_ann = pf2_to_anndata([rng.normal(size=(30, 40)) for _ in range(4)], sparse=False)
+    seen: list[int] = []
+
+    def callback(_it, _err, _factors):
+        seen.extend(
+            lib["num_threads"] for lib in threadpool_info() if lib["user_api"] == "blas"
+        )
+
+    with threadpool_limits(limits=4, user_api="blas"):
+        parafac2_nd(X_ann, rank=3, n_iter_max=3, compress="auto", callback=callback)
+
+    assert seen
+    assert all(n == 1 for n in seen)

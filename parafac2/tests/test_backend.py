@@ -9,10 +9,13 @@ import pytest
 from parafac2 import backend as backend_mod
 from parafac2.backend import (
     BACKEND_ENV_VAR,
+    SMALL_BLAS_THREADS,
+    SMALL_BLAS_THREADS_ENV_VAR,
     _cuda_is_usable,
     csr_device_bytes,
     ensure_device_capacity,
     get_backend,
+    small_blas_threads,
 )
 
 
@@ -282,3 +285,53 @@ def _fake_cupy(free: int, total: int, managed: bool = True):
         malloc_managed=object(),
     )
     return fake
+
+
+# ---------------------------------------------------------------------------
+# small_blas_threads
+# ---------------------------------------------------------------------------
+
+
+def _blas_threads() -> list[int]:
+    from threadpoolctl import threadpool_info
+
+    return [
+        lib["num_threads"] for lib in threadpool_info() if lib["user_api"] == "blas"
+    ]
+
+
+def test_small_blas_threads_caps_and_restores(monkeypatch):
+    from threadpoolctl import threadpool_limits
+
+    monkeypatch.delenv(SMALL_BLAS_THREADS_ENV_VAR, raising=False)
+    with threadpool_limits(limits=4, user_api="blas"):
+        before = _blas_threads()
+        with small_blas_threads():
+            assert all(n == SMALL_BLAS_THREADS for n in _blas_threads())
+        assert _blas_threads() == before
+
+
+def test_small_blas_threads_env_var(monkeypatch):
+    from threadpoolctl import threadpool_limits
+
+    monkeypatch.setenv(SMALL_BLAS_THREADS_ENV_VAR, "2")
+    with threadpool_limits(limits=4, user_api="blas"), small_blas_threads():
+        assert all(n == 2 for n in _blas_threads())
+
+
+def test_small_blas_threads_never_raises_a_lower_limit(monkeypatch):
+    """A caller that already pinned BLAS lower (e.g. OMP_NUM_THREADS=1) keeps it."""
+    from threadpoolctl import threadpool_limits
+
+    monkeypatch.setenv(SMALL_BLAS_THREADS_ENV_VAR, "8")
+    with threadpool_limits(limits=1, user_api="blas"), small_blas_threads():
+        assert all(n == 1 for n in _blas_threads())
+
+
+def test_small_blas_threads_rejects_nonpositive(monkeypatch):
+    monkeypatch.setenv(SMALL_BLAS_THREADS_ENV_VAR, "0")
+    with (
+        pytest.raises(ValueError, match=SMALL_BLAS_THREADS_ENV_VAR),
+        small_blas_threads(),
+    ):
+        pass

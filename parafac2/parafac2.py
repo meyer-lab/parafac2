@@ -18,6 +18,7 @@ import anndata
 import numpy as np
 from tqdm import tqdm
 
+from .backend import small_blas_threads
 from .compress import (
     CompressedData,
     compress_dataset,
@@ -167,6 +168,19 @@ def parafac2_init(
 
 
 def _fit_parafac2_compressed(
+    *args: Any, **kwargs: Any
+) -> tuple[tuple[np.ndarray, list[np.ndarray], list[np.ndarray]], float]:
+    """Fit on compressed cores, with BLAS threads capped.
+
+    Everything here loops over per-condition matrices of ~``L_c`` rows, which
+    a multithreaded BLAS only slows down (see
+    :func:`~parafac2.backend.small_blas_threads`).
+    """
+    with small_blas_threads():
+        return _fit_parafac2_compressed_loop(*args, **kwargs)
+
+
+def _fit_parafac2_compressed_loop(
     compressed: CompressedData,
     rank: int,
     n_iter_max: int = 100,
