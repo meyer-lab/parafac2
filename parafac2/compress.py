@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Literal, overload
 
 import numpy as np
 
+from .backend import small_blas_threads
 from .matrix import to_gpu
 from .utils import (
     calc_W,
@@ -275,11 +276,12 @@ def compress_dataset(
         else slice_weights[condition_unique_idxs],
     )
 
-    cores, Q_k, norm_cores_sq = compress_cells(
-        X_c,
-        condition_unique_idxs,
-        L_c=L_c_val,
-    )
+    with small_blas_threads():
+        cores, Q_k, norm_cores_sq = compress_cells(
+            X_c,
+            condition_unique_idxs,
+            L_c=L_c_val,
+        )
 
     lost_var = float(np.maximum(0.0, norm_tensor - norm_cores_sq))
 

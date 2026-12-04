@@ -278,6 +278,10 @@ PARAFAC2_BACKEND=cpu python fit.py
 
 An explicit `backend=` argument still takes precedence; however, the environment variable exists because `CUDA_VISIBLE_DEVICES=""` does not force the CPU path and because a wrapper that does not expose `backend=` otherwise leaves no route at all.
 
+### CPU threads in the compressed fit
+
+`backend=` selects the device for the raw-data products in `compress_dataset`. Once the data is compressed, the fit itself — and the per-condition SVDs that compress the cell mode — runs on the CPU as a loop over small per-condition matrices (~`L_c` rows each). A multithreaded BLAS only slows these down, badly so on a machine whose cores are busy with other work, so both steps cap BLAS to `1` thread. Set `PARAFAC2_SMALL_BLAS_THREADS` to change the cap; a lower limit already in effect (e.g. `OMP_NUM_THREADS=1`) is kept.
+
 ---
 
 ## Approach 6: Custom Data Types

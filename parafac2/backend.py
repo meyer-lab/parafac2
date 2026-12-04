@@ -11,6 +11,8 @@ the rest of the package talks to -- live in :mod:`parafac2.matrix`.
 """
 
 import os
+from collections.abc import Generator
+from contextlib import contextmanager
 from typing import Any
 
 import numpy as np
@@ -19,6 +21,13 @@ import numpy as np
 BACKEND_ENV_VAR = "PARAFAC2_BACKEND"
 
 _VALID_BACKENDS = ("mlx", "cupy", "cpu")
+
+# Environment variable setting the BLAS thread cap for small-matrix loops.
+SMALL_BLAS_THREADS_ENV_VAR = "PARAFAC2_SMALL_BLAS_THREADS"
+
+# Default BLAS threads for loops over many small dense matrices (see
+# :func:`small_blas_threads`).
+SMALL_BLAS_THREADS = 1
 
 # Fraction of free device memory a single transfer may claim before the
 # CuPy backend switches to managed memory.
@@ -92,6 +101,42 @@ def get_backend(backend: str | None = None) -> str:
         pass
 
     return "cpu"
+
+
+# ---------------------------------------------------------------------------
+# CPU threading
+# ---------------------------------------------------------------------------
+
+
+@contextmanager
+def small_blas_threads() -> Generator[None]:
+    """Cap BLAS threads while looping over many small dense matrices.
+
+    The per-condition work after compression (and the per-condition SVDs that
+    compress the cell mode) is a long Python loop of products and thin SVDs on
+    matrices of ~100 rows. Each call is too small to split across threads, so
+    a multithreaded BLAS spends its time waking and synchronizing them, and on
+    a machine whose cores are busy with other work that overhead can grow by
+    well over an order of magnitude (256 rank-50 projections: 0.3 s with one
+    thread, 10 s with 48 on a loaded 48-core host).
+
+    The cap is ``PARAFAC2_SMALL_BLAS_THREADS`` if set, else
+    :data:`SMALL_BLAS_THREADS`; it never raises a lower limit the caller has
+    already set. Only CPU BLAS is affected, never a GPU backend.
+    """
+    from threadpoolctl import threadpool_info, threadpool_limits
+
+    cap = int(os.environ.get(SMALL_BLAS_THREADS_ENV_VAR) or SMALL_BLAS_THREADS)
+    if cap < 1:
+        raise ValueError(f"{SMALL_BLAS_THREADS_ENV_VAR} must be at least 1, got {cap}.")
+    current = [
+        lib["num_threads"] for lib in threadpool_info() if lib["user_api"] == "blas"
+    ]
+    if current:
+        cap = min(cap, *current)
+
+    with threadpool_limits(limits=cap, user_api="blas"):
+        yield
 
 
 # ---------------------------------------------------------------------------
